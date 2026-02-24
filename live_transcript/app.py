@@ -27,6 +27,10 @@ class LiveTranscriptApp:
         self._app_name = app_name
         self._paused = False
 
+        # Create session directory: sessions/2026-02-24_05-30-15/
+        self._session_dir = Path("sessions") / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        self._session_dir.mkdir(parents=True, exist_ok=True)
+
         # Components
         if use_mic:
             self._audio = MicrophoneCapture()
@@ -53,6 +57,7 @@ class LiveTranscriptApp:
         self._transcript.add_segment(segment)
         if segment.is_final:
             self._ui.add_transcript(segment.text, segment.speaker)
+            self._autosave_transcript()
 
     async def _on_llm_result(self, result: AnalysisResult) -> None:
         """Handle an LLM analysis result."""
@@ -63,6 +68,8 @@ class LiveTranscriptApp:
         }
         updater = updaters[result.mode]
         updater(result.content, result.is_streaming)
+        if not result.is_streaming:
+            self._autosave_analysis(result.mode)
 
     def _on_pause_toggle(self, paused: bool) -> None:
         """Handle pause/resume toggle."""
@@ -81,26 +88,33 @@ class LiveTranscriptApp:
             if transcript:
                 asyncio.create_task(self._llm.analyze_now(transcript, mode))
 
+    def _autosave_transcript(self) -> None:
+        """Auto-save transcript to session directory."""
+        try:
+            (self._session_dir / "transcript.txt").write_text(self._transcript.export())
+        except Exception as e:
+            logger.error("Autosave transcript error: %s", e)
+
+    def _autosave_analysis(self, mode: AnalysisMode) -> None:
+        """Auto-save an analysis result to session directory."""
+        try:
+            latest = self._llm.get_latest(mode)
+            if latest:
+                (self._session_dir / f"{mode.value}.md").write_text(latest)
+        except Exception as e:
+            logger.error("Autosave analysis error: %s", e)
+
     def _export_notes(self) -> None:
-        """Export transcript and notes to files."""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        export_dir = Path("exports")
-        export_dir.mkdir(exist_ok=True)
-
-        # Export transcript
-        transcript_file = export_dir / f"transcript_{timestamp}.txt"
-        transcript_file.write_text(self._transcript.export())
-
-        # Export notes
-        notes_file = export_dir / f"notes_{timestamp}.md"
+        """Export a combined notes file to the session directory."""
+        self._autosave_transcript()
+        notes_file = self._session_dir / "notes.md"
         sections = []
         for mode in AnalysisMode:
             latest = self._llm.get_latest(mode)
             if latest:
                 sections.append(f"## {mode.value.title()}\n\n{latest}")
         notes_file.write_text("\n\n".join(sections))
-
-        logger.info("Exported to %s", export_dir)
+        logger.info("Exported to %s", self._session_dir)
 
     async def _audio_pipeline(self) -> None:
         """Run the audio capture → STT pipeline."""

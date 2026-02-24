@@ -4,4 +4,5 @@ __pycache__/
 *.egg-info/
 audio_capture/.build/
 exports/
+sessions/
 live_transcript.log
